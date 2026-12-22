@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Studio Editor 2</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:#14161b;color:#e8e6e1}
+header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid #2a2e37}h1{font-size:16px;margin:0 auto 0 0}
+h2{font-size:12px;text-transform:uppercase;color:#ffb84d;margin:16px 0 6px}
+button,.btn,select{background:#262a33;color:inherit;border:1px solid #3a3f4b;border-radius:6px;padding:7px 10px;cursor:pointer;font:inherit}
+button:hover,.btn:hover{border-color:#ffb84d}.hot{background:#ffb84d;color:#17130b;font-weight:600}
+main{display:grid;grid-template-columns:1fr 310px;gap:16px;padding:16px}@media(max-width:800px){main{grid-template-columns:1fr}}
+canvas{display:block;max-width:100%;max-height:55vh;margin:auto;background:#000;border-radius:8px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0}
+#tl{position:relative;height:84px;background:#1c1f26;border-radius:8px;overflow:hidden;cursor:pointer}
+.clip,.txt{position:absolute;height:32px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:11px;padding:7px 4px}
+.clip{top:6px;background:#35507a;border:1px solid #6f93cc}.txt{top:46px;background:#6b4a1e;border:1px solid #ffb84d}.sel{outline:2px solid #fff}
+#head{position:absolute;top:0;bottom:0;width:2px;background:#ff5d5d;pointer-events:none}
+input[type=text],textarea{width:100%;background:#1c1f26;color:inherit;border:1px solid #3a3f4b;border-radius:6px;padding:7px;font:inherit}
+input[type=range]{width:100%}label{display:block;margin:6px 0}
+#status,#reply{color:#ffb84d;white-space:pre-line;min-height:20px}
+</style></head><body>
+<header><h1>Studio Editor 2</h1>
+<label class="btn" style="margin:0">+ Files add karo<input id="file" type="file" accept="video/*,audio/*" multiple hidden></label>
+<button id="export" class="hot">Export video</button><button id="thumb">Thumbnail PNG</button></header>
+<main><section>
+<canvas id="cv" width="720" height="1280"></canvas>
+<div class="row"><button id="play">▶ Play</button><button id="cut">✂ Cut (C)</button><button id="del">Delete</button><button id="undo">Undo</button><span id="time">0.00</span></div>
+<div id="tl"><div id="head"></div></div>
+<div id="status">Video add karo (ek ek karke ya kai ek saath). Audio file music banegi.</div>
+<h2>Smart helper: likho kya chahiye</h2>
+<textarea id="cmd" rows="2" placeholder='khamosh hisse kaato, awaz saaf, reel, warm, title "Part 1", zoom'></textarea>
+<div class="row"><button id="plan">Plan banao</button><button id="ok" hidden>OK, lagao</button><button id="advise">Mashwara do</button></div>
+<div id="reply"></div>
+</section><aside>
+<h2>Frame aur look</h2>
+<div class="row"><select id="ratio"><option value="720x1280">9:16 Reel</option><option value="1280x720">16:9 YouTube</option><option value="1080x1080">1:1</option></select>
+<select id="look"><option value="none">Normal</option><option value="sepia(.25) saturate(1.3) contrast(1.05)">Warm</option><option value="brightness(.9) contrast(1.25) saturate(.8)">Moody</option><option value="grayscale(1)">B&amp;W</option></select></div>
+<label><input type="checkbox" id="zoom"> Har cut par zoom</label><label><input type="checkbox" id="sfx" checked> SFX (pop, whoosh)</label>
+<div class="row">Clip speed <select id="speed"><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option></select><button id="silence">Khamoshi kaato</button></div>
+<h2>Voice</h2>
+<label>Noise removal<input id="noise" type="range" max="100" value="50"></label>
+<label>Voice clear<input id="clear" type="range" max="100" value="50"></label>
+<label><input id="balance" type="checkbox" checked> Voice balance</label>
+<button id="apply">Voice saaf karo</button>
+<label>Music volume<input id="mvol" type="range" max="100" value="20"></label>
+<h2>Motion graphics (one click)</h2>
+<input id="text" type="text" value="Aap ka text" aria-label="Text">
+<label>Rang <input id="color" type="color" value="#ffd23f"></label>
+<div class="row" id="presets"></div>
+</aside></main>
+<script>
+function fft(re,im,inv){
+  const n=re.length;
+  for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+  for(let l=2;l<=n;l<<=1){const an=(inv?2:-2)*Math.PI/l,wr=Math.cos(an),wi=Math.sin(an);
+    for(let i=0;i<n;i+=l){let cr=1,ci=0;for(let k=0;k<l/2;k++){const p=i+k,q=p+l/2,xr=re[q]*cr-im[q]*ci,xi=re[q]*ci+im[q]*cr;
+      re[q]=re[p]-xr;im[q]=im[p]-xi;re[p]+=xr;im[p]+=xi;const c=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=c}}}
+  if(inv)for(let i=0;i<n;i++){re[i]/=n;im[i]/=n}
+}
+async function denoise(x,amt){
+  const N=2048,H=512,len=x.length,out=new Float32Array(len);
+  if(!amt||len<N){out.set(x);return out}
+  const win=Float32Array.from({length:N},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/N));
+  const re=new Float64Array(N),im=new Float64Array(N);
+  const load=s=>{for(let i=0;i<N;i++){const k=s+i;re[i]=(k>=0&&k<len?x[k]:0)*win[i];im[i]=0}fft(re,im,false)};
+  // noise profile = sab se khamosh 10% frames
+  const frames=[],step=Math.max(H,Math.floor(len/1500));
+  for(let s=0;s+N<=len;s+=step){let e=0;for(let i=0;i<N;i+=4)e+=x[s+i]**2;if(e>1e-9)frames.push({s,e})}
+  frames.sort((a,b)=>a.e-b.e);
+  const quiet=frames.slice(0,Math.max(1,frames.length/10|0)),prof=new Float64Array(N);
+  for(const f of quiet){load(f.s);for(let i=0;i<N;i++)prof[i]+=Math.hypot(re[i],im[i])/quiet.length}
+  const prev=new Float64Array(N).fill(1),floor=Math.pow(.04,amt);let c=0;
+  for(let s=-N+H;s<len;s+=H){
+    load(s);
+    for(let i=0;i<N;i++){const m=Math.hypot(re[i],im[i])+1e-12;
+      let gain=Math.max(floor,1-3.5*amt*prof[i]/m);
+      gain=prev[i]=.5*prev[i]+.5*gain;re[i]*=gain;im[i]*=gain}
+    fft(re,im,true);
+    for(let i=0;i<N;i++){const k=s+i;if(k>=0&&k<len)out[k]+=re[i]*win[i]/1.5}
+    if(++c%400===0)await new Promise(r=>setTimeout(r));
+  }
+  return out;
+}
+const $=id=>document.getElementById(id),cv=$('cv'),g=cv.getContext('2d');
+let media=[],clips=[],texts=[],music=null,history=[],sel=null,t=0,playing=false,cur=-1,src=null,mus=null,rec=null,ac=null,out=null,mgain=null,pending=[],last=0,busy=false;
+const say=m=>$('status').textContent=m;
+const len=c=>(c.b-c.a)/c.s, total=()=>clips.reduce((n,c)=>n+len(c),0);
+const startOf=i=>clips.slice(0,i).reduce((n,c)=>n+len(c),0);
+const at=x=>{let s=0;for(let i=0;i<clips.length;i++){if(x<s+len(clips[i]))return i;s+=len(clips[i])}return clips.length-1};
+const snap=()=>history.push(JSON.stringify({clips,texts}));
+function audioInit(){if(ac)return;ac=new AudioContext();out=ac.createGain();out.connect(ac.destination);mgain=ac.createGain();mgain.connect(out)}
+
+async function addFiles(files){
+  audioInit();
+  for(const f of files){
+    say(f.name+' load ho rahi hai...');
+    let buf=null;try{buf=await ac.decodeAudioData(await f.arrayBuffer())}catch{}
+    if(f.type.startsWith('audio')){if(buf){music=buf;say('Music add ho gaya: '+f.name)}else say(f.name+' ki audio nahi chali.');continue}
+    const el=document.createElement('video');el.muted=true;el.playsInline=true;el.preload='auto';el.src=URL.createObjectURL(f);
+    try{await new Promise((ok,no)=>{el.onloadeddata=ok;el.onerror=no})}catch{say(f.name+': format nahi chala. H.264 MP4 ya WebM try karo.');continue}
+    snap();media.push({name:f.name,el,raw:buf,clean:null});
+    clips.push({m:media.length-1,a:0,b:el.duration,s:1});
+    say(f.name+' timeline ke end par add ho gayi.');
+  }
+  seek(t);
+}
+$('file').onchange=async e=>{stop();await addFiles([...e.target.files]);e.target.value=''};
+
+function stopSrc(){for(const s of [src,mus])if(s){try{s.stop()}catch{}}src=mus=null}
+function sound(){ // current clip + music from position t
+  stopSrc();const i=at(t),c=clips[i],m=media[c.m],b=m.clean||m.raw,off=c.a+(t-startOf(i))*c.s;
+  if(b&&off<b.duration){src=ac.createBufferSource();src.buffer=b;src.playbackRate.value=c.s;src.connect(out);src.start(0,off,c.b-off)}
+  if(music){mus=ac.createBufferSource();mus.buffer=music;mus.loop=true;mgain.gain.value=$('mvol').value/100;mus.connect(mgain);mus.start(0,t%music.duration)}
+}
+$('mvol').oninput=()=>{if(mgain)mgain.gain.value=$('mvol').value/100};
+function fx(kind){
+  if(!$('sfx').checked||!ac)return;const n=ac.currentTime,v=ac.createGain();v.connect(out);
+  v.gain.setValueAtTime(.25,n);v.gain.exponentialRampToValueAtTime(.001,n+.25);
+  if(kind==='pop'){const o=ac.createOscillator();o.frequency.setValueAtTime(700,n);o.frequency.exponentialRampToValueAtTime(180,n+.12);o.connect(v);o.start(n);o.stop(n+.25)}
+  else{const b=ac.createBuffer(1,ac.sampleRate*.25,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.sin(Math.PI*i/d.length);
+    const s=ac.createBufferSource(),f=ac.createBiquadFilter();s.buffer=b;f.type='bandpass';f.frequency.setValueAtTime(400,n);f.frequency.exponentialRampToValueAtTime(4000,n+.25);s.connect(f);f.connect(v);s.start(n)}
+}
+function enter(i,srcT){cur=i;const c=clips[i],el=media[c.m].el;for(const m of media)if(m.el!==el)m.el.pause();el.playbackRate=c.s;el.currentTime=srcT;if(playing)el.play().catch(()=>{})}
+function seek(x){
+  if(!clips.length){t=0;cur=-1;ui();return}
+  t=Math.max(0,Math.min(total()-.01,x));const i=at(t);enter(i,clips[i].a+(t-startOf(i))*clips[i].s);last=t;if(playing)sound();ui();
+}
+async function play(){if(!clips.length||busy)return;audioInit();await ac.resume();if(t>=total()-.05)t=0;playing=true;seek(t);$('play').textContent='❚❚ Pause'}
+function stop(){playing=false;for(const m of media)m.el.pause();stopSrc();$('play').textContent='▶ Play';if(rec&&rec.state!=='inactive')rec.stop()}
+$('play').onclick=()=>playing?stop():play();
+
+$('cut').onclick=()=>{if(!clips.length)return;const i=at(t),c=clips[i],p=c.a+(t-startOf(i))*c.s;if(p-c.a<.1||c.b-p<.1)return;stop();snap();clips.splice(i,1,{...c,b:p},{...c,a:p});seek(t)};
+$('del').onclick=()=>{if(!sel){say('Pehle timeline par clip ya text chuno.');return}stop();snap();clips=clips.filter(x=>x!==sel);texts=texts.filter(x=>x!==sel);sel=null;seek(t)};
+$('undo').onclick=()=>{if(!history.length)return;stop();({clips,texts}=JSON.parse(history.pop()));sel=null;seek(t)};
+$('speed').onchange=()=>{if(!clips.length)return;stop();snap();const c=clips.includes(sel)?sel:clips[at(t)];c.s=+$('speed').value;seek(t)};
+$('ratio').onchange=()=>{[cv.width,cv.height]=$('ratio').value.split('x').map(Number)};
+
+function cutSilence(){
+  if(!clips.length)return 0;stop();snap();let removed=0;const res=[];
+  for(const c of clips){
+    const b=media[c.m].clean||media[c.m].raw;if(!b){res.push(c);continue}
+    const d=b.getChannelData(0),w=Math.floor(b.sampleRate*.05),lv=[];
+    for(let p=Math.floor(c.a*b.sampleRate);p<Math.min(d.length,c.b*b.sampleRate);p+=w){let s=0,n=Math.min(w,d.length-p);for(let k=0;k<n;k++)s+=d[p+k]**2;lv.push(Math.sqrt(s/n))}
+    const sorted=[...lv].sort((x,y)=>x-y),th=Math.max(.008,sorted[Math.floor(sorted.length*.95)]*.12);
+    const seg=[];lv.forEach((v,i)=>{if(v<th)return;const a=Math.max(c.a,c.a+i*.05-.15),z=Math.min(c.b,c.a+(i+1)*.05+.2),l=seg[seg.length-1];if(l&&a-l.b<.35)l.b=z;else seg.push({...c,a,b:z})});
+    if(!seg.length){res.push(c);continue}
+    removed+=(c.b-c.a)-seg.reduce((n,x)=>n+x.b-x.a,0);res.push(...seg);
+  }
+  clips=res;sel=null;seek(0);say(removed.toFixed(1)+' second khamoshi kati. Texts ki timing check karo.');return removed;
+}
+$('silence').onclick=cutSilence;
+
+async function cleanVoice(){
+  if(busy)return;stop();busy=true;
+  const amt=$('noise').value/100,clr=$('clear').value/100,bal=$('balance').checked;
+  for(const m of media){
+    const raw=m.raw;if(!raw)continue;say('Voice saaf ho rahi hai: '+m.name);
+    const off=new OfflineAudioContext(raw.numberOfChannels,raw.length,raw.sampleRate),buf=off.createBuffer(raw.numberOfChannels,raw.length,raw.sampleRate);
+    for(let c=0;c<raw.numberOfChannels;c++)buf.copyToChannel(await denoise(raw.getChannelData(c),amt),c);
+    const s=off.createBufferSource();s.buffer=buf;let node=s;
+    const f=(type,hz,gain)=>{const n=off.createBiquadFilter();n.type=type;n.frequency.value=hz;n.gain.value=gain||0;node.connect(n);node=n};
+    if(clr){f('highpass',60+40*clr);f('peaking',300,-4*clr);f('peaking',3200,6*clr);f('highshelf',9000,2*clr)}
+    if(bal){const k=off.createDynamicsCompressor();k.threshold.value=-26;k.ratio.value=4;node.connect(k);node=k}
+    node.connect(off.destination);s.start();const r=await off.startRendering();
+    let peak=0;for(let c=0;c<r.numberOfChannels;c++)for(const v of r.getChannelData(c))peak=Math.max(peak,Math.abs(v));
+    const k=bal&&peak>.001?Math.min(.89/peak,8):peak>1?1/peak:1;
+    for(let c=0;c<r.numberOfChannels;c++){const d=r.getChannelData(c);for(let i=0;i<d.length;i++)d[i]*=k}
+    m.clean=r;
+  }
+  busy=false;say('Voice saaf ho gayi.');
+}
+$('apply').onclick=cleanVoice;
+
+const NAMES={pop:'Pop',words:'Word by Word',type:'Typewriter',slide:'Slide Up',bounce:'Bounce',title:'Title Card',lower:'Lower Third',sub:'Subscribe',bar:'Progress Bar',burst:'Burst'};
+function addText(anim,text,when){
+  if(!clips.length){say('Pehle video add karo.');return}
+  const a=when??t;texts.push(sel={a,b:anim==='bar'?total():a+3,anim,text:text||$('text').value,color:$('color').value});ui();
+}
+for(const [k,n] of Object.entries(NAMES)){const b=document.createElement('button');b.textContent=n;b.onclick=()=>{snap();addText(k)};$('presets').appendChild(b)}
+
+const back=p=>{p-=1;return 1+p*p*(2.9*p+1.9)},out3=p=>1-(1-p)**3;
+function fit(str,x,y,size,fill,max){g.font=`800 ${size}px system-ui,sans-serif`;g.textAlign='center';g.textBaseline='middle';g.lineJoin='round';g.lineWidth=size*.14;g.strokeStyle='#000';g.strokeText(str,x,y,max);g.fillStyle=fill;g.fillText(str,x,y,max)}
+function drawText(o){
+  const W=cv.width,H=cv.height,u=Math.min(W,H)/720,e=t-o.a,p=Math.min(1,e/.45),q=Math.min(1,Math.max(0,(o.b-t)/.25));
+  g.save();g.globalAlpha=o.anim==='bar'?1:q;
+  if(o.anim==='bar'){g.fillStyle=o.color;g.fillRect(0,H-12*u,W*t/total(),12*u)}
+  else if(o.anim==='title'){g.fillStyle='rgba(10,10,20,.6)';g.fillRect(0,0,W,H);g.fillStyle=o.color;const w=W*.6*out3(p);g.fillRect((W-w)/2,H/2+65*u,w,8*u);g.translate(W/2,H/2);g.scale(back(p),back(p));fit(o.text,0,0,90*u,'#fff',W*.9)}
+  else if(o.anim==='lower'){const x=-W*(1-out3(p));g.translate(x,H*.74);g.fillStyle=o.color;g.fillRect(0,-45*u,14*u,90*u);g.fillStyle='rgba(0,0,0,.75)';g.fillRect(14*u,-45*u,W*.7,90*u);fit(o.text,14*u+W*.35,0,42*u,'#fff',W*.65)}
+  else if(o.anim==='sub'){const s=back(p)*(1+.04*Math.sin(e*8));g.translate(W/2,H*.82);g.scale(s,s);g.fillStyle='#e62117';g.beginPath();g.roundRect(-170*u,-45*u,340*u,90*u,45*u);g.fill();fit('SUBSCRIBE',0,0,44*u,'#fff',300*u)}
+  else if(o.anim==='burst'){g.translate(W/2,H/2);g.strokeStyle=o.color;g.lineWidth=12*u;g.lineCap='round';g.globalAlpha=Math.max(0,1-e/.8);for(let i=0;i<14;i++){const a=i*Math.PI/7,r=out3(Math.min(1,e/.8))*320*u;g.beginPath();g.moveTo(Math.cos(a)*r,Math.sin(a)*r);g.lineTo(Math.cos(a)*(r+60*u),Math.sin(a)*(r+60*u));g.stroke()}}
+  else{let s=o.text,sc=1,dy=0;
+    if(o.anim==='pop')sc=Math.max(.01,back(p));
+    if(o.anim==='slide')dy=(1-out3(p))*150*u;
+    if(o.anim==='bounce')dy=-Math.abs(Math.cos(p*Math.PI*2.5))*(1-p)*150*u;
+    if(o.anim==='type')s=s.slice(0,Math.floor(e*18));
+    if(o.anim==='words')s=s.split(' ').slice(0,1+Math.floor(e/.3)).join(' ');
+    g.translate(W/2,H*.76+dy);g.scale(sc,sc);fit(s,0,0,72*u,o.color,W*.9)}
+  g.restore();
+}
+function draw(){
+  const W=cv.width,H=cv.height;g.fillStyle='#000';g.fillRect(0,0,W,H);
+  if(cur>=0&&clips[cur]){const v=media[clips[cur].m].el,i=cur,e=t-startOf(i);
+    const z=$('zoom').checked&&i%2?1.12+.02*Math.min(1,e):1,k=Math.min(W/v.videoWidth,H/v.videoHeight)*z,w=v.videoWidth*k,h=v.videoHeight*k;
+    if(w){g.filter=$('look').value;g.drawImage(v,(W-w)/2,(H-h)/2,w,h);g.filter='none'}}
+  for(const o of texts)if(t>=o.a&&t<o.b)drawText(o);
+}
+function frame(){
+  if(playing&&cur>=0){
+    const c=clips[cur],el=media[c.m].el;
+    if(!el.seeking)t=Math.max(startOf(cur),startOf(cur)+(el.currentTime-c.a)/c.s);
+    for(const o of texts)if(o.a>=last&&o.a<t&&o.anim!=='bar')fx('pop');last=t;
+    if(el.currentTime>=c.b-.03||el.ended){
+      if(cur+1<clips.length){t=startOf(cur+1);enter(cur+1,clips[cur+1].a);sound();fx('whoosh')}else{t=total();stop()}
+    }
+  }
+  draw();const T=total();$('head').style.left=(T?t/T*100:0)+'%';$('time').textContent=t.toFixed(2)+' / '+T.toFixed(2);
+  requestAnimationFrame(frame);
+}
+function ui(){
+  for(const n of [...$('tl').querySelectorAll('.clip,.txt')])n.remove();const T=total();if(!T)return;
+  const add=(o,cls,a,w,label)=>{const d=document.createElement('div');d.className=cls+(o===sel?' sel':'');d.style.left=a/T*100+'%';d.style.width=w/T*100+'%';d.textContent=label;d.onpointerdown=()=>{sel=o;setTimeout(ui)};$('tl').appendChild(d)};
+  clips.forEach((c,i)=>add(c,'clip',startOf(i),len(c),media[c.m].name));
+  for(const o of texts)add(o,'txt',o.a,o.b-o.a,NAMES[o.anim]);
+}
+$('tl').onpointerdown=e=>{const r=$('tl').getBoundingClientRect();seek((e.clientX-r.left)/r.width*total())};
+addEventListener('keydown',e=>{if(e.target.matches('input[type=text],textarea'))return;
+  if(e.code==='Space'){e.preventDefault();$('play').click()}else if(e.ctrlKey&&e.key.toLowerCase()==='z'){e.preventDefault();$('undo').click()}
+  else if(!e.ctrlKey&&e.key.toLowerCase()==='c')$('cut').click();else if(e.key==='Delete')$('del').click()});
+
+// ---- smart helper (offline keyword rules) ----
+function makePlan(q){
+  const l=q.toLowerCase(),steps=[],add=(n,f)=>steps.push([n,f]),set=(id,v)=>{$(id).value=v;$(id).onchange?.()};
+  const quoted=[...q.matchAll(/["“]([^"”]+)["”]/g)].map(m=>m[1]);let qi=0;
+  if(/saaf|noise|shor|clear/.test(l))add('Voice saaf karna',cleanVoice);
+  if(/khamosh|silence|chup/.test(l))add('Khamosh hisse kaatna',cutSilence);
+  if(/reel|short|9:16|tiktok/.test(l))add('Frame 9:16',()=>set('ratio','720x1280'));
+  if(/youtube|16:9/.test(l))add('Frame 16:9',()=>set('ratio','1280x720'));
+  for(const [re,name] of [[/warm/,'Warm'],[/moody/,'Moody'],[/black|b&w/,'B&W']])if(re.test(l))add(name+' look',()=>$('look').selectedIndex=['Normal','Warm','Moody','B&W'].indexOf(name));
+  if(/zoom/.test(l))add('Har cut par zoom',()=>$('zoom').checked=true);
+  for(const [re,k] of [[/title|intro|hook/,'title'],[/lower|naam|name/,'lower'],[/subscribe/,'sub'],[/progress/,'bar'],[/burst|confetti/,'burst'],[/pop|text|likh/,'pop']]){
+    if(!re.test(l)||(k==='pop'&&steps.some(s=>/Title|Lower/.test(s[0]))&&quoted.length<2))continue;
+    const text=['sub','bar','burst'].includes(k)?'':quoted[qi++]||$('text').value;
+    add(NAMES[k]+(text?` "${text}"`:''),()=>addText(k,text,k==='sub'?Math.max(0,total()-3):0));
+  }
+  return steps;
+}
+$('plan').onclick=()=>{pending=makePlan($('cmd').value);$('ok').hidden=!pending.length;
+  $('reply').textContent=pending.length?'Mera plan:\n'+pending.map((s,i)=>i+1+'. '+s[0]).join('\n'):'Ye samajh nahi aaya. Try: khamosh, saaf, reel, warm, zoom, title "..", lower third "..", subscribe, progress'};
+$('ok').onclick=async()=>{if(!clips.length){say('Pehle video add karo.');return}$('ok').hidden=true;snap();for(const [,f] of pending)await f();seek(0);$('reply').textContent='Ho gaya. Play karke dekho.'};
+$('advise').onclick=()=>{const T=total(),a=[];if(!T)a.push('Pehle video add karo.');else{
+  if(!texts.some(o=>o.a<3&&o.anim!=='bar'))a.push('Pehle 3 second mein koi hook text nahi. Title Card ya Pop lagao.');
+  if($('ratio').value==='720x1280'&&T>60)a.push('Reel 60s se lambi hai, chhoti karo.');
+  if(clips.some(c=>len(c)>8))a.push('Koi clip 8s se lambi hai. Cut ya zoom se pace barhao.');
+  if(media.some(m=>m.raw&&!m.clean))a.push('Voice abhi saaf nahi ki.');
+  if(!music)a.push('Halki background music add kar sakte ho.');}
+  $('reply').textContent=a.length?a.join('\n'):'Basics theek lag rahe hain. Ek baar poora dekh lo.'};
+
+// ---- export ----
+function save(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click()}
+$('thumb').onclick=()=>cv.toBlob(b=>save(b,'thumbnail.png'));
+$('export').onclick=async()=>{
+  if(!clips.length||busy)return;stop();audioInit();await ac.resume();
+  const dest=ac.createMediaStreamDestination();out.connect(dest);
+  const stream=cv.captureStream(30);stream.addTrack(dest.stream.getAudioTracks()[0]);
+  const type=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/webm'].find(x=>MediaRecorder.isTypeSupported(x));
+  const parts=[];rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:8e6});rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{out.disconnect(dest);save(new Blob(parts,{type}),'export.'+(type.includes('mp4')?'mp4':'webm'));say('Export ho gaya.');rec=null};
+  t=0;seek(0);await new Promise(r=>setTimeout(r,400));rec.start();await play();say('Export chal raha hai. Tab saamne rakho.');
+};
+requestAnimationFrame(frame);
+</script></body></html>

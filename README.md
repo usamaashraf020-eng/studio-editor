@@ -1,1 +1,1 @@
-# studio-editor
+# studio-editor - video editor
